@@ -14,7 +14,7 @@ import win32gui
 import webview
 import winerror
 
-from app import autostart, config, db
+from app import autostart, config, db, duplicate_alert
 from app.webview_api import Api
 
 SINGLE_INSTANCE_MUTEX_NAME = "Global\\MowrEmailAgentSingleInstance"
@@ -155,6 +155,7 @@ def run_worker():
     window.events.closing += on_closing
 
     tray_icon = build_tray_icon(window)
+    duplicate_alert.set_icon(tray_icon)
     threading.Thread(target=tray_icon.run, daemon=True).start()
     threading.Thread(target=scheduler_loop, args=(api,), daemon=True).start()
 
