@@ -1,7 +1,10 @@
+import array
+import io
 import logging
 import os
 import threading
 import time
+import wave
 import winsound
 
 logger = logging.getLogger(__name__)
@@ -15,6 +18,13 @@ ALERT_TITLE = "تنبيه: مرفق مكرر - E-Mail AI AGENT"
 # winsound.Beep() specifically because that one drives the old PC-speaker
 # path rather than the sound card.
 _ALARM_WAV = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media", "chimes.wav")
+
+# chimes.wav is mastered very quietly (peak ~6% of full scale, RMS ~288 vs
+# ~1900 for Windows' own Alarm01.wav), so it's boosted in memory before
+# playing. 6x (~+15.5 dB) brings it to the level of the stock Windows alarms;
+# samples are clipped, so raising this further only adds distortion.
+_ALARM_GAIN = 6
+_alarm_bytes = None
 
 # NOTIFYICONDATA's info/title fields are fixed-size WCHAR buffers
 # (see pystray/_util/win32.py: szInfo[256], szInfoTitle[64]); a longer
@@ -41,14 +51,35 @@ def _truncate(text: str, limit: int) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+def _load_alarm() -> bytes:
+    """Returns chimes.wav as an in-memory WAV with _ALARM_GAIN applied."""
+    global _alarm_bytes
+    if _alarm_bytes is None:
+        with wave.open(_ALARM_WAV, "rb") as src:
+            params = src.getparams()
+            frames = src.readframes(src.getnframes())
+        if params.sampwidth == 2:
+            samples = array.array("h", frames)
+            for i, s in enumerate(samples):
+                samples[i] = max(-32768, min(32767, s * _ALARM_GAIN))
+            frames = samples.tobytes()
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as dst:
+            dst.setparams(params)
+            dst.writeframes(frames)
+        _alarm_bytes = buf.getvalue()
+    return _alarm_bytes
+
+
 def _play_alarm():
     """Audible beep-beep pulses, on top of the Windows notification itself:
     the notification's own sound plays once and can be missed if the user
     isn't next to the PC, so this repeats until it's hard to miss."""
     for _ in range(5):
         try:
-            winsound.PlaySound(_ALARM_WAV, winsound.SND_FILENAME | winsound.SND_SYNC)
-        except RuntimeError:
+            # No SND_ASYNC flag = synchronous (winsound has no SND_SYNC constant).
+            winsound.PlaySound(_load_alarm(), winsound.SND_MEMORY)
+        except Exception:
             logger.exception("Could not play duplicate-alert alarm sound")
             break
         time.sleep(0.15)
